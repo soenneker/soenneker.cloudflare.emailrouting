@@ -28,7 +28,7 @@ public sealed class CloudflareEmailRoutingUtil : ICloudflareEmailRoutingUtil
     {
         if (_logger.IsEnabled(LogLevel.Debug))
             _logger.LogDebug("Getting destination address ID for email '{Email}' on account '{Account}'", email, accountIdentifier);
-        EmailDestinationAddressesResponseCollection? addresses = await ListDestinationAddresses(accountIdentifier, cancellationToken).NoSync();
+        EmailDestinationAddressesResponseCollection? addresses = await ReadAddresses(accountIdentifier, email, cancellationToken).NoSync();
         EmailAddresses? address = addresses?.Result?.FirstOrDefault(a => a.Email?.Equals(email, StringComparison.OrdinalIgnoreCase) == true);
         return address?.Id;
     }
@@ -51,17 +51,21 @@ public sealed class CloudflareEmailRoutingUtil : ICloudflareEmailRoutingUtil
         return await client.Accounts[accountIdentifier].Email.Routing.Addresses[destinationAddressId].DeleteAsync(cancellationToken: cancellationToken).NoSync();
     }
 
-    public async ValueTask<EmailDestinationAddressesResponseCollection?> ListDestinationAddresses(string accountIdentifier, CancellationToken cancellationToken = default)
+    public ValueTask<EmailDestinationAddressesResponseCollection?> ListDestinationAddresses(string accountIdentifier, CancellationToken cancellationToken = default) =>
+        ReadAddresses(accountIdentifier, null, cancellationToken);
+
+    private async ValueTask<EmailDestinationAddressesResponseCollection?> ReadAddresses(string accountIdentifier, string? email, CancellationToken cancellationToken)
     {
         if (_logger.IsEnabled(LogLevel.Debug))
             _logger.LogDebug("Listing destination addresses for account '{Account}'", accountIdentifier);
         CloudflareOpenApiClient client = await _clientUtil.Get(cancellationToken).NoSync();
+        var addresses = client.Accounts[accountIdentifier].Email.Routing.Addresses;
         EmailDestinationAddressesResponseCollection? combined = null;
         var page = 1;
 
         while (true)
         {
-            EmailDestinationAddressesResponseCollection? response = await client.Accounts[accountIdentifier].Email.Routing.Addresses.GetAsync(config =>
+            EmailDestinationAddressesResponseCollection? response = await addresses.GetAsync(config =>
             {
                 config.QueryParameters.Page = page;
                 config.QueryParameters.PerPage = 50;
@@ -70,7 +74,14 @@ public sealed class CloudflareEmailRoutingUtil : ICloudflareEmailRoutingUtil
             if (response is null)
                 return combined;
 
-            if (combined is null)
+            if (email != null)
+            {
+                if (response.Result != null)
+                    foreach (EmailAddresses address in response.Result)
+                        if (email.Equals(address.Email, StringComparison.OrdinalIgnoreCase))
+                            return response;
+            }
+            else if (combined is null)
             {
                 combined = response;
             }
